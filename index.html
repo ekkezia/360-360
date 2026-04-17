@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta
+			name="viewport"
+			content="width=device-width, initial-scale=1"
+		/>
+		<title>Camera Feed Controls</title>
+		<link
+			rel="stylesheet"
+			href="./styles.css"
+		/>
+		<script
+			src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"
+			crossorigin="anonymous"
+		></script>
+		<script
+			src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js"
+			crossorigin="anonymous"
+		></script>
+		<script
+			src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"
+			crossorigin="anonymous"
+		></script>
+		<script
+			src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/selfie_segmentation.js"
+			crossorigin="anonymous"
+		></script>
+	</head>
+	<body>
+		<main class="app-shell">
+			<section
+				class="video-stage"
+				aria-label="Camera preview"
+			>
+				<video
+					id="video"
+					class="camera-video"
+					autoplay
+					playsinline
+					muted
+                    hidden
+				></video>
+
+                <canvas id="canvas-top"></canvas>
+                <canvas id="canvas-bottom"></canvas>
+                
+				<div
+					id="statusBanner"
+					class="controls-panel"
+				>
+					Requesting camera access...
+				</div>
+			</section>
+
+            
+			<aside
+				id="controlsPanel"
+				class="controls-panel"
+				aria-label="Camera options"
+			>
+				<div class="panel-header">
+					<div>
+						<h1>360-in-360</h1>
+					</div>
+					<button
+						id="hideButton"
+						class="icon-button"
+						type="button"
+						aria-label="Hide controls"
+					>
+						H
+					</button>
+				</div>
+
+				<label class="field">
+					<span>Camera source</span>
+					<select id="cameraSelect"></select>
+				</label>
+
+				<label class="toggle-row">
+					<input
+						id="flipToggle"
+						type="checkbox"
+					/>
+					<span>Flip preview horizontally</span>
+				</label>
+
+				<p class="hint">Press H to hide or show this panel.</p>
+			</aside>
+		</main>
+
+		<script src="./index.js"></script>
+	</body>
+</html>
