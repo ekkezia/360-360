@@ -87,6 +87,28 @@
 					<span>Flip preview horizontally</span>
 				</label>
 
+				<label class="field">
+					<span>Mask effect</span>
+					<select id="maskEffectSelect">
+						<option value="smooth">Smooth cutout</option>
+						<option value="pixelate">Pixelated</option>
+						<option value="ascii">ASCII</option>
+						<option value="duotone">Duotone tint</option>
+					</select>
+				</label>
+
+				<label class="field">
+					<span id="effectStrengthLabel">Effect strength</span>
+					<input
+						id="effectStrength"
+						type="range"
+						min="4"
+						max="32"
+						step="1"
+						value="10"
+					/>
+				</label>
+
 				<p class="hint">Press H to hide or show this panel.</p>
 			</aside>
 		</main>

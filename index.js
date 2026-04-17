@@ -1,6 +1,9 @@
 const video = document.getElementById('video');
 const cameraSelect = document.getElementById('cameraSelect');
 const flipToggle = document.getElementById('flipToggle');
+const maskEffectSelect = document.getElementById('maskEffectSelect');
+const effectStrengthInput = document.getElementById('effectStrength');
+const effectStrengthLabel = document.getElementById('effectStrengthLabel');
 const hideButton = document.getElementById('hideButton');
 const controlsPanel = document.getElementById('controlsPanel');
 const statusBanner = document.getElementById('statusBanner');
@@ -10,6 +13,14 @@ let controlsHidden = false;
 let isDrawing = false;
 let isSegmenting = false;
 let activeSegmentationTarget = null;
+let maskEffectMode = 'smooth';
+let effectStrength = Number(effectStrengthInput?.value || 10);
+const effectDisplayNames = {
+  smooth: 'Smooth cutout',
+  pixelate: 'Pixelated',
+  ascii: 'ASCII',
+  duotone: 'Duotone tint',
+};
 
 let w, h;
 
@@ -144,6 +155,14 @@ const cutoutTopCtx = cutoutTopCanvas.getContext('2d');
 const cutoutBottomCanvas = document.createElement('canvas');
 const cutoutBottomCtx = cutoutBottomCanvas.getContext('2d');
 
+// Effect buffers that are composited into the final output.
+const effectTopCanvas = document.createElement('canvas');
+const effectTopCtx = effectTopCanvas.getContext('2d');
+const effectBottomCanvas = document.createElement('canvas');
+const effectBottomCtx = effectBottomCanvas.getContext('2d');
+const asciiSampleCanvas = document.createElement('canvas');
+const asciiSampleCtx = asciiSampleCanvas.getContext('2d');
+
 function resizeSegmentationBuffers(width, halfHeight) {
   const buffers = [
     frameTopCanvas,
@@ -152,6 +171,9 @@ function resizeSegmentationBuffers(width, halfHeight) {
     maskBottomCanvas,
     cutoutTopCanvas,
     cutoutBottomCanvas,
+    effectTopCanvas,
+    effectBottomCanvas,
+    asciiSampleCanvas,
   ];
 
   for (const buffer of buffers) {
@@ -160,6 +182,163 @@ function resizeSegmentationBuffers(width, halfHeight) {
       buffer.height = halfHeight;
     }
   }
+}
+
+function updateEffectStrengthLabel() {
+  if (!effectStrengthLabel || !effectStrengthInput) {
+    return;
+  }
+
+  const value = Number(effectStrengthInput.value);
+  if (maskEffectMode === 'ascii') {
+    effectStrengthLabel.textContent = `ASCII cell size (${value})`;
+    return;
+  }
+
+  if (maskEffectMode === 'pixelate') {
+    effectStrengthLabel.textContent = `Pixel block size (${value})`;
+    return;
+  }
+
+  if (maskEffectMode === 'duotone') {
+    effectStrengthLabel.textContent = `Tint intensity (${value})`;
+    return;
+  }
+
+  effectStrengthLabel.textContent = `Effect strength (${value})`;
+}
+
+function applyPixelateEffect(sourceCanvas, targetCtx, width, height, blockSize) {
+  const downsampleW = Math.max(1, Math.floor(width / blockSize));
+  const downsampleH = Math.max(1, Math.floor(height / blockSize));
+
+  asciiSampleCtx.clearRect(0, 0, width, height);
+  asciiSampleCtx.imageSmoothingEnabled = false;
+  asciiSampleCtx.drawImage(sourceCanvas, 0, 0, downsampleW, downsampleH);
+  asciiSampleCtx.drawImage(asciiSampleCanvas, 0, 0, downsampleW, downsampleH, 0, 0, width, height);
+  asciiSampleCtx.imageSmoothingEnabled = true;
+
+  const imageData = asciiSampleCtx.getImageData(0, 0, width, height);
+  const data = imageData.data;
+
+  // Add color quantization so the pixelation is clearly visible.
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] === 0) {
+      continue;
+    }
+
+    data[i] = Math.round(data[i] / 32) * 32;
+    data[i + 1] = Math.round(data[i + 1] / 32) * 32;
+    data[i + 2] = Math.round(data[i + 2] / 32) * 32;
+  }
+
+  asciiSampleCtx.putImageData(imageData, 0, 0);
+
+  targetCtx.clearRect(0, 0, width, height);
+  targetCtx.drawImage(asciiSampleCanvas, 0, 0, width, height);
+}
+
+function applyAsciiEffect(sourceCanvas, targetCtx, width, height, cellSize) {
+  const glyphs = ' .,:;ox%#@';
+  asciiSampleCtx.clearRect(0, 0, width, height);
+  asciiSampleCtx.drawImage(sourceCanvas, 0, 0, width, height);
+  const sourceData = asciiSampleCtx.getImageData(0, 0, width, height).data;
+
+  targetCtx.clearRect(0, 0, width, height);
+  targetCtx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+  targetCtx.fillRect(0, 0, width, height);
+  targetCtx.textAlign = 'center';
+  targetCtx.textBaseline = 'middle';
+  targetCtx.font = `${cellSize}px monospace`;
+
+  for (let y = 0; y < height; y += cellSize) {
+    for (let x = 0; x < width; x += cellSize) {
+      const px = Math.min(width - 1, x + Math.floor(cellSize / 2));
+      const py = Math.min(height - 1, y + Math.floor(cellSize / 2));
+      const idx = (py * width + px) * 4;
+
+      const alpha = sourceData[idx + 3];
+      if (alpha < 20) {
+        continue;
+      }
+
+      const r = sourceData[idx];
+      const g = sourceData[idx + 1];
+      const b = sourceData[idx + 2];
+      const luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      const glyphIndex = Math.min(glyphs.length - 1, Math.floor(luma * glyphs.length));
+      const glyph = glyphs[glyphIndex];
+
+      targetCtx.fillStyle = `rgba(${r}, ${g}, ${b}, ${Math.max(0.45, alpha / 255)})`;
+      targetCtx.fillText(glyph, px, py);
+    }
+  }
+}
+
+function applyDuotoneEffect(sourceCanvas, targetCtx, width, height, strength) {
+  targetCtx.clearRect(0, 0, width, height);
+  targetCtx.drawImage(sourceCanvas, 0, 0, width, height);
+
+  const imageData = targetCtx.getImageData(0, 0, width, height);
+  const data = imageData.data;
+  const blend = Math.min(1, Math.max(0, strength / 32));
+
+  for (let i = 0; i < data.length; i += 4) {
+    const alpha = data[i + 3];
+    if (alpha === 0) {
+      continue;
+    }
+
+    const gray = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+    const t = gray / 255;
+
+    const darkR = 28;
+    const darkG = 15;
+    const darkB = 44;
+    const lightR = 78;
+    const lightG = 239;
+    const lightB = 255;
+
+    const tintR = darkR + (lightR - darkR) * t;
+    const tintG = darkG + (lightG - darkG) * t;
+    const tintB = darkB + (lightB - darkB) * t;
+
+    data[i] = Math.round(data[i] * (1 - blend) + tintR * blend);
+    data[i + 1] = Math.round(data[i + 1] * (1 - blend) + tintG * blend);
+    data[i + 2] = Math.round(data[i + 2] * (1 - blend) + tintB * blend);
+  }
+
+  targetCtx.putImageData(imageData, 0, 0);
+}
+
+function renderMaskEffect(sourceCanvas, targetCtx) {
+  if (!w || !h) {
+    return;
+  }
+
+  targetCtx.clearRect(0, 0, w, h);
+
+  if (maskEffectMode === 'smooth') {
+    targetCtx.drawImage(sourceCanvas, 0, 0, w, h);
+    return;
+  }
+
+  if (maskEffectMode === 'pixelate') {
+    applyPixelateEffect(sourceCanvas, targetCtx, w, h, Math.max(4, effectStrength * 2));
+    return;
+  }
+
+  if (maskEffectMode === 'ascii') {
+    applyAsciiEffect(sourceCanvas, targetCtx, w, h, Math.max(10, effectStrength * 2));
+    return;
+  }
+
+  if (maskEffectMode === 'duotone') {
+    applyDuotoneEffect(sourceCanvas, targetCtx, w, h, effectStrength);
+    return;
+  }
+
+  targetCtx.drawImage(sourceCanvas, 0, 0, w, h);
 }
 
 function updateTopCutout() {
@@ -246,11 +425,13 @@ function draw() {
   h = Math.floor(video.videoHeight / 2);
 
   // Composite display: base video + opposite half's segmented subject.
+  renderMaskEffect(cutoutBottomCanvas, effectBottomCtx);
   ctxTop.drawImage(video, 0, 0, w, h, 0, 0, w, h);
-  ctxTop.drawImage(cutoutBottomCanvas, 0, 0, w, h);
+  ctxTop.drawImage(effectBottomCanvas, 0, 0, w, h);
   
+  renderMaskEffect(cutoutTopCanvas, effectTopCtx);
   ctxBottom.drawImage(video, 0, h, w, h, 0, 0, w, h);
-  ctxBottom.drawImage(cutoutTopCanvas, 0, 0, w, h);
+  ctxBottom.drawImage(effectTopCanvas, 0, 0, w, h);
 
   void segmentHalves();
 
@@ -286,6 +467,17 @@ cameraSelect.addEventListener('change', () => {
 
 flipToggle.addEventListener('change', syncFlipState);
 
+maskEffectSelect.addEventListener('change', () => {
+  maskEffectMode = maskEffectSelect.value;
+  updateEffectStrengthLabel();
+  setStatus(`Mask effect: ${effectDisplayNames[maskEffectMode] || maskEffectMode}`);
+});
+
+effectStrengthInput.addEventListener('input', () => {
+  effectStrength = Number(effectStrengthInput.value);
+  updateEffectStrengthLabel();
+});
+
 hideButton.addEventListener('click', () => {
   setControlsVisibility(!controlsHidden);
 });
@@ -313,3 +505,4 @@ navigator.mediaDevices?.addEventListener?.('devicechange', async () => {
 });
 
 initialize();
+updateEffectStrengthLabel();
